@@ -175,7 +175,7 @@ module Jekyll
           out << %(  <#{@title_tag} class="toc__title" id="#{title_id}">#{CGI.escapeHTML(@title.to_s)}</#{@title_tag}>\n)
         end
         out << "  <ul class=\"toc__list\">\n"
-        tree.each { |node| out << item_html(node, 2, "toc__item") }
+        tree.each { |node| out << item_html(node, 1, "toc__item") }
         out << "  </ul>\n</nav>\n"
       end
 
