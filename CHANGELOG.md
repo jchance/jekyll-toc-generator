@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - Generated ids keep underscores and non-ASCII letters, like kramdown (`foo_bar`, not `foo-bar`).
 - Minimum Jekyll is now 4.2 (when `:post_convert` was added for pages and documents). Minimum Ruby is now 3.0.
 - The TOC is only added to documents that output `.html`.
+- The TOC is now part of the document's `content`, so it also appears wherever a site reuses `content`: feeds, search indexes and the like. Before, it was added to the finished page only.
 
 ### Added
 - `title_tag` option (h1-h6, p, div, span) and `title: false` to drop the visible title; with no title the nav gets `aria-label`.
