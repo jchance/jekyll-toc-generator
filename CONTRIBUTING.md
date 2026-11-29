@@ -12,8 +12,8 @@ Open an issue on [GitHub](https://github.com/jchance/jekyll-toc-generator/issues
 ## Pull Requests
 
 1. Fork the repo and create a feature branch
-2. Write tests for any new behavior in `test/toc_builder_test.rb`
-3. Run the test suite: `bundle exec ruby -Ilib test/toc_builder_test.rb`
+2. Write tests for any new behavior in `test/`
+3. Run the test suite: `bundle exec rake`
 4. Ensure all tests pass before opening a PR
 5. Keep PRs focused — one concern per PR
 
@@ -23,7 +23,7 @@ Open an issue on [GitHub](https://github.com/jchance/jekyll-toc-generator/issues
 git clone https://github.com/jchance/jekyll-toc-generator
 cd jekyll-toc-generator
 bundle install
-bundle exec ruby -Ilib test/toc_builder_test.rb
+bundle exec rake
 ```
 
 ## Code Style

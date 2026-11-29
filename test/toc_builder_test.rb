@@ -1,226 +1,256 @@
-require "minitest/autorun"
-require_relative "../lib/jekyll-toc-generator/toc_builder"
+require_relative "test_helper"
 
 class TocBuilderTest < Minitest::Test
   include Jekyll::TocGenerator
+  include TocTestHelpers
 
-  # Helper: HTML with N h2 headings
-  def html_with_h2s(n, extra: "")
-    headings = n.times.map { |i| "<h2>Heading #{i + 1}</h2><p>Content</p>" }.join("\n")
-    headings + extra
+  def build(html, config = {})
+    TocBuilder.new(html, config).build
   end
 
-  # -------------------------------------------------------------------------
-  # 1. Two h2s → TOC injected before first h2
-  # -------------------------------------------------------------------------
-  def test_two_h2s_injects_toc
-    html = "<h2>First</h2><p>A</p><h2>Second</h2><p>B</p>"
-    result = TocBuilder.new(html).build
+  # --- Basics ---------------------------------------------------------------
+
+  def test_two_h2s_injects_toc_before_first_h2
+    html = "<p>Intro</p><h2 id=\"first\">First</h2><p>A</p><h2 id=\"second\">Second</h2>"
+    result = build(html)
     assert_includes result, "<nav class=\"toc\""
-    assert result.index("<nav") < result.index("<h2>First</h2>"),
-           "TOC should appear before first h2"
+    nav_end = result.index("</nav>") + "</nav>".length
+    assert_equal nav_end, result.index("<h2 id=\"first\">First</h2>")
   end
 
-  # -------------------------------------------------------------------------
-  # 2. One h2 (below min_headings default of 2) → no TOC
-  # -------------------------------------------------------------------------
   def test_one_h2_no_toc
     html = "<h2>Only Heading</h2><p>content</p>"
-    result = TocBuilder.new(html).build
-    refute_includes result, "<nav"
-    assert_equal html, result
+    assert_equal html, build(html)
   end
 
-  # -------------------------------------------------------------------------
-  # 3. h2 + h3 → h3 nested under parent h2
-  # -------------------------------------------------------------------------
   def test_h3_nested_under_h2
-    html = "<h2>Section</h2><h3>Sub</h3><h2>Another</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, "toc__sublist"
-    assert_includes result, "toc__item--sub"
-    assert result.index("toc__sublist") > result.index("toc__item"),
-           "sublist should appear after parent item"
+    result = build("<h2 id=\"a\">Section</h2><h3 id=\"b\">Sub</h3><h2 id=\"c\">Another</h2>")
+    nav = nav_of(result)
+    assert_includes nav, "toc__sublist"
+    assert_equal 1, nav.scan("toc__item--sub").size
+    assert nav.index("toc__sublist") > nav.index("toc__item")
   end
 
-  # -------------------------------------------------------------------------
-  # 4. Multiple h3s under same h2 → all nested
-  # -------------------------------------------------------------------------
   def test_multiple_h3s_under_h2
-    html = "<h2>Section</h2><h3>Sub A</h3><h3>Sub B</h3><h2>Other</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, "Sub A"
-    assert_includes result, "Sub B"
-    assert_equal 2, result.scan("toc__item--sub").size
+    result = build("<h2 id=\"a\">Section</h2><h3 id=\"b\">Sub A</h3><h3 id=\"c\">Sub B</h3><h2 id=\"d\">Other</h2>")
+    assert_equal 2, nav_of(result).scan("toc__item--sub").size
   end
 
-  # -------------------------------------------------------------------------
-  # 5. h3 with no preceding h2 → treated as top-level item
-  # -------------------------------------------------------------------------
-  def test_h3_no_preceding_h2_is_top_level
-    html = "<h3>Orphan Sub</h3><h2>First</h2><h2>Second</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, "toc__item"
-    # orphan sub should be a toc__item not toc__item--sub
-    orphan_pos = result.index("Orphan Sub")
-    sub_class_pos = result.index("toc__item--sub")
-    assert sub_class_pos.nil? || orphan_pos < sub_class_pos,
-           "orphan h3 should be rendered as top-level item"
+  def test_h3_without_preceding_h2_is_top_level
+    nav = nav_of(build("<h3 id=\"o\">Orphan Sub</h3><h2 id=\"a\">First</h2><h2 id=\"b\">Second</h2>"))
+    assert_match(/<li class="toc__item"><a href="#o">Orphan Sub<\/a>/, nav)
+    assert_equal 0, nav.scan("toc__item--sub").size
   end
 
-  # -------------------------------------------------------------------------
-  # 6. Custom title config
-  # -------------------------------------------------------------------------
-  def test_custom_title
-    html = "<h2>First</h2><h2>Second</h2>"
-    result = TocBuilder.new(html, "title" => "Contents").build
-    assert_includes result, ">Contents</h2>"
-  end
-
-  # -------------------------------------------------------------------------
-  # 7. Custom min_headings: 1 → TOC for single h2
-  # -------------------------------------------------------------------------
   def test_custom_min_headings_one
-    html = "<h2>Only</h2><p>content</p>"
-    result = TocBuilder.new(html, "min_headings" => 1).build
-    assert_includes result, "<nav"
+    assert_includes build("<h2>Only</h2><p>x</p>", "min_headings" => 1), "<nav"
   end
 
-  # -------------------------------------------------------------------------
-  # 8. Slugify: "Hello World!" → "hello-world"
-  # -------------------------------------------------------------------------
-  def test_slugify_hello_world
-    builder = TocBuilder.new("")
-    assert_equal "hello-world", builder.send(:slugify, "Hello World!")
-  end
-
-  # -------------------------------------------------------------------------
-  # 9. Slugify: "What's New?" → "whats-new"
-  # -------------------------------------------------------------------------
-  def test_slugify_whats_new
-    builder = TocBuilder.new("")
-    assert_equal "whats-new", builder.send(:slugify, "What's New?")
-  end
-
-  # -------------------------------------------------------------------------
-  # 10. Headings with inner HTML (<strong>) → stripped for link text
-  # -------------------------------------------------------------------------
-  def test_inner_html_stripped
-    html = "<h2><strong>Bold Heading</strong></h2><h2>Second</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, ">Bold Heading</a>"
-    # The TOC link anchor must not contain <strong>
-    nav_html = result[result.index("<nav")..result.index("</nav>") + 5]
-    refute_includes nav_html, "<strong>"
-  end
-
-  # -------------------------------------------------------------------------
-  # 11. Empty HTML → no TOC, returned as-is
-  # -------------------------------------------------------------------------
-  def test_empty_html
-    result = TocBuilder.new("").build
-    assert_equal "", result
-  end
-
-  # -------------------------------------------------------------------------
-  # 12. No headings → no TOC
-  # -------------------------------------------------------------------------
-  def test_no_headings
-    html = "<p>Just a paragraph.</p>"
-    result = TocBuilder.new(html).build
-    assert_equal html, result
-  end
-
-  # -------------------------------------------------------------------------
-  # 13. TOC nav has aria-label="Table of contents"
-  # -------------------------------------------------------------------------
-  def test_aria_label
-    html = "<h2>One</h2><h2>Two</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, 'aria-label="Table of contents"'
-  end
-
-  # -------------------------------------------------------------------------
-  # 14. TOC injected immediately before first h2 tag
-  # -------------------------------------------------------------------------
-  def test_injected_immediately_before_first_h2
-    html = "<p>Intro</p><h2>First</h2><h2>Second</h2>"
-    result = TocBuilder.new(html).build
-    nav_end = result.index("</nav>") + "</nav>".length
-    h2_start = result.index("<h2>First</h2>")
-    assert_equal nav_end, h2_start,
-                 "TOC </nav> should be immediately followed by first <h2>"
-  end
-
-  # -------------------------------------------------------------------------
-  # 15. Default TOC title is "Table of Contents"
-  # -------------------------------------------------------------------------
-  def test_default_title
-    html = "<h2>First</h2><h2>Second</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, ">Table of Contents</h2>"
-  end
-
-  # -------------------------------------------------------------------------
-  # 16. Slug appears as href in TOC link
-  # -------------------------------------------------------------------------
-  def test_slug_in_href
-    html = "<h2>Hello World!</h2><h2>Second</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, 'href="#hello-world"'
-  end
-
-  # -------------------------------------------------------------------------
-  # 17. toc__list class on outer ul
-  # -------------------------------------------------------------------------
-  def test_toc_list_class
-    html = "<h2>A</h2><h2>B</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, 'class="toc__list"'
-  end
-
-  # -------------------------------------------------------------------------
-  # 18. toc__item class on h2 list items
-  # -------------------------------------------------------------------------
-  def test_toc_item_class
-    html = "<h2>A</h2><h2>B</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, 'class="toc__item"'
-  end
-
-  # -------------------------------------------------------------------------
-  # 19. Three h2s all appear in TOC
-  # -------------------------------------------------------------------------
-  def test_three_h2s_all_in_toc
-    html = "<h2>Alpha</h2><h2>Beta</h2><h2>Gamma</h2>"
-    result = TocBuilder.new(html).build
-    assert_includes result, ">Alpha</a>"
-    assert_includes result, ">Beta</a>"
-    assert_includes result, ">Gamma</a>"
-  end
-
-  # -------------------------------------------------------------------------
-  # 20. min_headings: 3 with only 2 h2s → no TOC
-  # -------------------------------------------------------------------------
   def test_min_headings_3_with_2_h2s
-    html = "<h2>One</h2><h2>Two</h2>"
-    result = TocBuilder.new(html, "min_headings" => 3).build
-    refute_includes result, "<nav"
+    refute_includes build("<h2>One</h2><h2>Two</h2>", "min_headings" => 3), "<nav"
   end
 
-  # -------------------------------------------------------------------------
-  # 21. Slugify handles leading/trailing hyphens
-  # -------------------------------------------------------------------------
-  def test_slugify_trims_hyphens
-    builder = TocBuilder.new("")
-    assert_equal "foo-bar", builder.send(:slugify, "--Foo Bar--")
+  def test_empty_and_nil_and_headingless_html
+    assert_equal "", build("")
+    assert_nil build(nil)
+    assert_equal "<p>Just a paragraph.</p>", build("<p>Just a paragraph.</p>")
   end
 
-  # -------------------------------------------------------------------------
-  # 22. Nil HTML → returned as-is (nil)
-  # -------------------------------------------------------------------------
-  def test_nil_html
-    result = TocBuilder.new(nil).build
-    assert_nil result
+  def test_toc_classes_and_default_title
+    nav = nav_of(build("<h2 id=\"a\">A</h2><h2 id=\"b\">B</h2>"))
+    assert_includes nav, 'class="toc__list"'
+    assert_includes nav, 'class="toc__item"'
+    assert_includes nav, "Table of Contents</h2>"
+  end
+
+  # --- Fix 6: accessibility and title --------------------------------------
+
+  def test_nav_is_labelled_by_its_title_without_duplicate_aria_label
+    nav = nav_of(build("<h2>One</h2><h2>Two</h2>"))
+    assert_match(/<nav class="toc" aria-labelledby="toc-title">/, nav)
+    assert_includes nav, '<h2 class="toc__title" id="toc-title">Table of Contents</h2>'
+    refute_includes nav, "aria-label="
+  end
+
+  def test_title_is_never_listed_in_the_toc
+    nav = nav_of(build("<h2>One</h2><h2>Two</h2>", "title" => "Contents"))
+    refute_includes nav, 'href="#toc-title"'
+    assert_equal 2, nav.scan("<a ").size
+  end
+
+  def test_title_tag_option
+    nav = nav_of(build("<h2>One</h2><h2>Two</h2>", "title_tag" => "p"))
+    assert_includes nav, '<p class="toc__title" id="toc-title">Table of Contents</p>'
+  end
+
+  def test_invalid_title_tag_falls_back_to_h2
+    nav = nav_of(build("<h2>One</h2><h2>Two</h2>", "title_tag" => "script"))
+    assert_includes nav, '<h2 class="toc__title"'
+  end
+
+  def test_title_can_be_turned_off
+    [false, ""].each do |off|
+      nav = nav_of(build("<h2>One</h2><h2>Two</h2>", "title" => off))
+      refute_includes nav, "toc__title"
+      refute_includes nav, "aria-labelledby"
+      assert_includes nav, 'aria-label="Table of contents"'
+    end
+  end
+
+  def test_title_id_does_not_collide_with_existing_id
+    nav = nav_of(build("<h2 id=\"toc-title\">One</h2><h2>Two</h2>"))
+    assert_includes nav, 'id="toc-title-1"'
+    assert_includes nav, 'aria-labelledby="toc-title-1"'
+  end
+
+  # --- Fix 5: escaping and back-references ---------------------------------
+
+  def test_title_is_escaped
+    nav = nav_of(build("<h2>One</h2><h2>Two</h2>", "title" => "<b>Q&A</b> \"x\""))
+    assert_includes nav, "&lt;b&gt;Q&amp;A&lt;/b&gt; &quot;x&quot;</h2>"
+    refute_includes nav, "<b>"
+  end
+
+  def test_backreference_sequences_in_headings_and_title_are_literal
+    html = render_markdown("## Alpha \\1 \\& \\0\n\n## Beta\n")
+    result = build(html, "title" => "T \\1 \\& \\0")
+    assert_includes result, "T \\1 \\&amp; \\0</h2>"
+    assert_includes nav_of(result), ">Alpha \\1 \\&amp; \\0</a>"
+    assert_equal 2, result.scan("Alpha \\1").size
+  end
+
+  # --- Fix 3: ids come from the document ------------------------------------
+
+  def test_links_use_real_kramdown_ids
+    html = render_markdown("## dup\n\n## dup\n\n## Café & Crème\n\n## foo_bar\n")
+    nav = nav_of(build(html))
+    assert_equal %w[dup dup-1 café--crème foo_bar], hrefs(nav)
+    assert_includes nav, ">Café &amp; Crème</a>"
+  end
+
+  def test_content_is_unchanged_when_all_headings_have_ids
+    html = render_markdown("## One\n\n## Two\n")
+    result = build(html)
+    assert_equal html, result.sub(nav_of(result), "")
+  end
+
+  def test_headings_without_ids_get_unique_ids_added
+    html = "<h2>Same</h2><h2>Same</h2><h2 class=\"x\">Same</h2><h2 id=\"same-3\">Taken</h2>"
+    result = build(html)
+    assert_equal %w[same same-1 same-2 same-3], hrefs(nav_of(result))
+    assert_includes result, '<h2 id="same">Same</h2>'
+    assert_includes result, '<h2 id="same-1">Same</h2>'
+    assert_includes result, '<h2 id="same-2" class="x">Same</h2>'
+  end
+
+  def test_generated_id_avoids_ids_elsewhere_in_content
+    html = "<div id=\"hello-world\"></div><h2>Hello World!</h2><h2>Other</h2>"
+    result = build(html)
+    assert_includes hrefs(nav_of(result)), "hello-world-1"
+    assert_includes result, '<h2 id="hello-world-1">Hello World!</h2>'
+  end
+
+  def test_empty_id_attribute_is_replaced
+    result = build("<h2 id=\"\">Named</h2><h2>Other</h2>")
+    assert_includes result, '<h2 id="named">Named</h2>'
+    refute_includes result, 'id=""'
+  end
+
+  def test_single_quoted_id
+    result = build("<h2 id='q'>Quoted</h2><h2 id=\"r\">R</h2>")
+    assert_equal %w[q r], hrefs(nav_of(result))
+  end
+
+  def test_slugify_for_generated_ids
+    b = TocBuilder.new("")
+    assert_equal "hello-world", b.send(:slugify, "Hello World!")
+    assert_equal "whats-new", b.send(:slugify, "What's New?")
+    assert_equal "foo-bar", b.send(:slugify, "--Foo Bar--")
+    assert_equal "foo_bar", b.send(:slugify, "foo_bar")
+    assert_equal "café-crème", b.send(:slugify, "Café Crème")
+    assert_equal "section", b.send(:slugify, "!!!")
+  end
+
+  # --- Heading text ---------------------------------------------------------
+
+  def test_inline_markup_is_reduced_to_escaped_text
+    html = render_markdown("## `code` and [a link](http://x.test) *em*\n\n## Plain\n")
+    nav = nav_of(build(html))
+    assert_includes nav, ">code and a link em</a>"
+    refute_match(/<code|<em|<a href="http/, nav)
+  end
+
+  def test_entities_are_not_double_escaped_and_stray_markup_is_escaped
+    nav = nav_of(build("<h2 id=\"a\">Tom &amp; Jerry &rsquo;s &lt;b&gt;</h2><h2 id=\"b\">B</h2>"))
+    assert_includes nav, ">Tom &amp; Jerry &rsquo;s &lt;b&gt;</a>"
+  end
+
+  def test_headings_inside_pre_and_comments_are_ignored
+    html = "<pre><h2>In pre</h2></pre><!-- <h2>Comment</h2> --><h2 id=\"a\">A</h2><h2 id=\"b\">B</h2>"
+    nav = nav_of(build(html))
+    assert_equal %w[a b], hrefs(nav)
+    assert nav_of(build(html)) && build(html).index("<nav") > build(html).index("</pre>")
+  end
+
+  # --- Fix 4: levels, counting and nesting ---------------------------------
+
+  def test_levels_3_produces_toc
+    html = render_markdown("### One\n\n### Two\n")
+    nav = nav_of(build(html, "levels" => [3]))
+    assert_equal %w[one two], hrefs(nav)
+    assert_equal 0, nav.scan("toc__item--sub").size
+  end
+
+  def test_levels_3_4_nest_h4_under_h3
+    html = render_markdown("### A\n\n#### A1\n\n### B\n")
+    nav = nav_of(build(html, "levels" => [3, 4]))
+    assert_equal %w[a a1 b], hrefs(nav)
+    assert_match(/<li class="toc__item"><a href="#a">A<\/a>\s*<ul class="toc__sublist">\s*<li class="toc__item--sub"><a href="#a1">A1<\/a>/, nav)
+  end
+
+  def test_min_headings_counts_headings_in_configured_levels
+    html = render_markdown("## Only h2\n\n### S1\n\n### S2\n")
+    assert_includes build(html, "min_headings" => 3), "<nav"
+    refute_includes build(html, "min_headings" => 4), "<nav"
+    refute_includes build(html, "levels" => [2], "min_headings" => 2), "<nav"
+  end
+
+  def test_h4_is_nested_not_flattened
+    html = render_markdown("## A\n\n### A1\n\n#### A1a\n\n## B\n")
+    nav = nav_of(build(html, "levels" => [2, 3, 4]))
+    # A1a lives in a sublist inside A1's li, not alongside A1
+    assert_match(/href="#a1">A1<\/a>\s*<ul class="toc__sublist">\s*<li class="toc__item--sub"><a href="#a1a">A1a<\/a><\/li>/, nav)
+    assert_equal 2, nav.scan('<ul class="toc__sublist">').size
+  end
+
+  def test_skipped_level_h2_to_h4
+    html = render_markdown("## A\n\n#### Deep\n\n## B\n")
+    nav = nav_of(build(html, "levels" => [2, 3, 4]))
+    assert_match(/href="#a">A<\/a>\s*<ul class="toc__sublist">\s*<li class="toc__item--sub"><a href="#deep">Deep/, nav)
+    assert_equal %w[a deep b], hrefs(nav)
+  end
+
+  def test_levels_not_in_config_are_excluded
+    html = render_markdown("## A\n\n### A1\n\n#### A1a\n\n## B\n")
+    assert_equal %w[a a1 b], hrefs(nav_of(build(html)))
+  end
+
+  def test_levels_accepts_single_integer_and_strings
+    html = render_markdown("### One\n\n### Two\n")
+    assert_equal %w[one two], hrefs(nav_of(build(html, "levels" => 3)))
+    assert_equal %w[one two], hrefs(nav_of(build(html, "levels" => ["3"])))
+  end
+
+  def test_toc_inserted_before_first_listed_heading_when_no_h2
+    html = "<p>Intro</p><h3 id=\"a\">A</h3><h3 id=\"b\">B</h3>"
+    result = build(html, "levels" => [3])
+    assert_equal result.index("</nav>") + 6, result.index("<h3 id=\"a\">")
+  end
+
+  # --- Idempotency ----------------------------------------------------------
+
+  def test_building_twice_does_not_add_a_second_toc
+    once = build("<h2>One</h2><h2>Two</h2>")
+    assert_equal once, build(once)
   end
 end
